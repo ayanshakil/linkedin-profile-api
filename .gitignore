@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.local
+*.log
+.DS_Store
+
+# Real LinkedIn response captures may contain personal profile data — keep out of git.
+fixtures/*.json
+!fixtures/profileView-example.json

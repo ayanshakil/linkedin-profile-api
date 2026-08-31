@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: linkedin-profile-api
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: LINKEDIN_LI_AT
+        sync: false
+      - key: LINKEDIN_CSRF_TOKEN
+        sync: false
+      - key: USE_FIXTURES
+        value: "false"
