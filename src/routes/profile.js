@@ -1,7 +1,7 @@
 const express = require("express");
 const { extractPublicIdentifier } = require("../utils/profileUrl");
-const { fetchProfileView } = require("../services/linkedinClient");
-const { normalizeProfileView } = require("../services/normalizer");
+const { fetchFullProfile } = require("../services/linkedinClient");
+const { normalizeProfile } = require("../services/normalizer");
 const { LinkedInSessionError, LinkedInRateLimitError, ProfileNotFoundError } = require("../services/errors");
 
 const router = express.Router();
@@ -17,8 +17,8 @@ router.get("/profile", async (req, res) => {
   }
 
   try {
-    const rawPayload = await fetchProfileView(publicIdentifier);
-    const profile = normalizeProfileView(rawPayload);
+    const rawProfile = await fetchFullProfile(publicIdentifier);
+    const profile = normalizeProfile(rawProfile);
     return res.status(200).json(profile);
   } catch (err) {
     if (err instanceof ProfileNotFoundError) {

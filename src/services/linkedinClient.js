@@ -7,6 +7,8 @@ const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
+const DETAIL_SECTIONS = ["experience", "education", "skills", "certifications", "languages"];
+
 function buildHeaders() {
   const liAt = process.env.LINKEDIN_LI_AT;
   const csrfToken = process.env.LINKEDIN_CSRF_TOKEN;
@@ -20,74 +22,92 @@ function buildHeaders() {
   return {
     Cookie: `li_at=${liAt}; JSESSIONID="${csrfToken}"`,
     "csrf-token": csrfToken,
-    "x-restli-protocol-version": "2.0.0",
-    "x-li-lang": "en_US",
-    Accept: "application/vnd.linkedin.normalized+json+2.1",
     "User-Agent": DEFAULT_USER_AGENT,
   };
 }
 
-function fetchFromFixture() {
-  const fixturesDir = path.join(__dirname, "..", "..", "fixtures");
-  // Prefer a real captured response if present; fall back to the committed demo fixture.
-  const candidatePaths = [
-    path.join(fixturesDir, "profileView-sample.json"),
-    path.join(fixturesDir, "profileView-example.json"),
-  ];
-
-  const fixturePath = candidatePaths.find((p) => fs.existsSync(p));
-  if (!fixturePath) {
-    throw new ProfileNotFoundError(
-      `USE_FIXTURES is enabled but no fixture file was found in ${fixturesDir}.`
-    );
+function looksLikeLoginPage(html, finalUrl) {
+  if (finalUrl && /\/(authwall|checkpoint|login)/i.test(finalUrl)) {
+    return true;
   }
-
-  return JSON.parse(fs.readFileSync(fixturePath, "utf-8"));
+  const titleMatch = /<title>(.*?)<\/title>/i.exec(html || "");
+  const title = titleMatch ? titleMatch[1] : "";
+  return /sign in|join linkedin|security verification/i.test(title);
 }
 
-async function fetchProfileView(publicIdentifier) {
+async function fetchHtml(url) {
+  const response = await axios.get(url, {
+    headers: buildHeaders(),
+    timeout: 15000,
+    validateStatus: () => true,
+  });
+
+  const finalUrl = response.request?.res?.responseUrl;
+
+  if (response.status === 404) {
+    throw new ProfileNotFoundError();
+  }
+
+  if (response.status === 999 || response.status === 401 || response.status === 403) {
+    throw new LinkedInSessionError();
+  }
+
+  if (response.status === 429) {
+    throw new LinkedInRateLimitError();
+  }
+
+  if (response.status !== 200) {
+    throw new Error(`Unexpected LinkedIn response status: ${response.status} for ${url}`);
+  }
+
+  if (looksLikeLoginPage(response.data, finalUrl)) {
+    throw new LinkedInSessionError("LinkedIn served a login/checkpoint page — session likely expired");
+  }
+
+  return response.data;
+}
+
+function fetchFixtureHtml(name) {
+  const fixturePath = path.join(__dirname, "..", "..", "fixtures", `${name}.html`);
+  if (!fs.existsSync(fixturePath)) {
+    return null;
+  }
+  return fs.readFileSync(fixturePath, "utf-8");
+}
+
+async function fetchFullProfile(publicIdentifier) {
   if (process.env.USE_FIXTURES === "true") {
-    return fetchFromFixture();
+    const topcardHtml = fetchFixtureHtml("topcard-example");
+    if (!topcardHtml) {
+      throw new ProfileNotFoundError("USE_FIXTURES is enabled but fixtures/topcard-example.html was not found");
+    }
+    const sections = {};
+    for (const section of DETAIL_SECTIONS) {
+      sections[section] = fetchFixtureHtml(`details-${section}-example`);
+    }
+    return { topcardHtml, sections };
   }
 
-  const url = `https://www.linkedin.com/voyager/api/identity/profiles/${encodeURIComponent(
-    publicIdentifier
-  )}/profileView`;
+  const topcardUrl = `https://www.linkedin.com/in/${encodeURIComponent(publicIdentifier)}/`;
+  const detailUrl = (section) =>
+    `https://www.linkedin.com/flagship-web/in/${encodeURIComponent(publicIdentifier)}/details/${section}/`;
 
-  try {
-    const response = await axios.get(url, {
-      headers: buildHeaders(),
-      timeout: 15000,
-      validateStatus: () => true,
-    });
+  const [topcardHtml, ...sectionResults] = await Promise.all([
+    fetchHtml(topcardUrl),
+    ...DETAIL_SECTIONS.map((section) =>
+      fetchHtml(detailUrl(section)).catch((err) => {
+        if (err instanceof ProfileNotFoundError) return null;
+        throw err;
+      })
+    ),
+  ]);
 
-    if (response.status === 200) {
-      return response.data;
-    }
+  const sections = {};
+  DETAIL_SECTIONS.forEach((section, i) => {
+    sections[section] = sectionResults[i];
+  });
 
-    if (response.status === 999 || response.status === 401 || response.status === 403) {
-      throw new LinkedInSessionError();
-    }
-
-    if (response.status === 429) {
-      throw new LinkedInRateLimitError();
-    }
-
-    if (response.status === 404) {
-      throw new ProfileNotFoundError();
-    }
-
-    throw new Error(`Unexpected LinkedIn response status: ${response.status}`);
-  } catch (err) {
-    if (
-      err instanceof LinkedInSessionError ||
-      err instanceof LinkedInRateLimitError ||
-      err instanceof ProfileNotFoundError
-    ) {
-      throw err;
-    }
-    throw new Error(`Failed to reach LinkedIn: ${err.message}`);
-  }
+  return { topcardHtml, sections };
 }
 
-module.exports = { fetchProfileView };
+module.exports = { fetchFullProfile };

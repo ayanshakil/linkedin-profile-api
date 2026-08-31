@@ -5,5 +5,7 @@ node_modules/
 .DS_Store
 
 # Real LinkedIn response captures may contain personal profile data — keep out of git.
+# Only the fabricated *-example.html fixtures (safe, synthetic) are committed.
+fixtures/*.html
+!fixtures/*-example.html
 fixtures/*.json
-!fixtures/profileView-example.json
