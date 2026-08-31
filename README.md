@@ -15,10 +15,11 @@ of LinkedIn endpoints and merges the results:
 
 1. **The main profile page** (`linkedin.com/in/<handle>/`) — LinkedIn server-renders the
    "topcard" (name, headline, location, profile photo) directly into the initial HTML.
-2. **The profile "details" sub-pages** (`linkedin.com/flagship-web/in/<handle>/details/<section>/`
-   for `experience`, `education`, `skills`, `certifications`, `languages`) — these are
-   also server-rendered HTML, one plain-text `<p>` per field, unlike the rest of the main
-   profile page (see [Approach](#approach)).
+2. **The profile "details" sub-pages** (`linkedin.com/flagship-web/in/<handle>/details/<section>/`)
+   — `experience` is server-rendered HTML, one plain-text `<p>` per field. The equivalent
+   pages for `education`, `skills`, `certifications`, and `languages` ship only a loading
+   placeholder and are populated by a subsequent client-side JavaScript fetch — see
+   [Known limitations](#known-limitations) for why those currently return empty.
 
 Both are fetched with the same authenticated session cookie a real logged-in browser
 would send, then parsed with `cheerio` (an HTML parser, not a browser).
@@ -158,11 +159,17 @@ actually used:
      "topcard" synchronously into the HTML (name, headline, location, photos); everything
      else on that page (About, Experience, Education, etc.) is an empty loading-skeleton
      hydrated client-side by JavaScript, so it's unavailable to a non-browser client.
-   - `GET https://www.linkedin.com/flagship-web/in/<publicIdentifier>/details/<section>/`
-     for `experience`, `education`, `skills`, `certifications`, `languages` — these
-     *are* fully server-rendered, one entry per
+   - `GET https://www.linkedin.com/flagship-web/in/<publicIdentifier>/details/experience/`
+     *is* fully server-rendered: one entry per
      `[componentkey^="entity-collection-item-"]` block, each a flat sequence of `<p>`
-     tags with obfuscated, non-semantic CSS class names.
+     tags with obfuscated, non-semantic CSS class names. The equivalent `education`,
+     `skills`, `certifications`, and `languages` pages are not — confirmed by re-fetching
+     them after adding real entries to the test profile and finding no trace of that data
+     anywhere in the response (the `education` page literally ships an
+     `aria-label="In progress"` spinner SVG in place of content; `skills` ships only the
+     page header/chrome). A real browser fills these in via a separate client-side fetch
+     after the page loads, which a plain HTTP client never triggers — see
+     [Known limitations](#known-limitations).
 
 Both request types are authenticated the same way: the `li_at` session cookie plus a
 matching `csrf-token` header (mirrored into a `JSESSIONID` cookie), exactly what a
@@ -185,13 +192,27 @@ below). The topcard parser similarly avoids hardcoding DOM depth: it climbs from
   and there is no `/details/about/` page (confirmed `404`). Getting it would likely
   require finding the specific GraphQL query LinkedIn's frontend calls to hydrate that
   section — not captured within the time budget.
-- **Education, skills, certifications, and languages parsing is unverified against a
-  real populated profile.** The account used for development has no entries in those
-  sections, so `parseEducation`/`parseSkills`/`parseCertifications`/`parseLanguages` in
-  `src/services/detailsParser.js` assume the same `[title, secondary-line, dates, ...]`
-  shape confirmed for experience, but the exact field order for those sections has not
-  been confirmed against real data. `experience` parsing *is* verified against a real
-  profile with 6 real entries (5 parsed correctly, see next point).
+- **`education`, `skills`, `certifications`, and `languages` currently return empty
+  arrays for profiles that do have this data.** This was first mistaken for a parser bug
+  (the account used during initial development had no entries in these sections, so the
+  parsers looked untested-but-plausible), but adding real data and re-fetching live
+  proved it's not a parsing problem at all: LinkedIn doesn't server-render these sections
+  the way it does `experience`. The `education` details page ships a literal loading
+  spinner (`aria-label="In progress"`) where the content should be; the `skills` page
+  ships only its header chrome. A real browser fills these in via a client-side
+  JavaScript fetch that happens after the page loads (and possibly only when navigated to
+  via an in-app link click rather than a fresh page load) — a plain HTTP client, however
+  it authenticates, never triggers that fetch, and the underlying request it makes was
+  not found within the time budget (attempts included direct re-fetching after adding
+  real data, and searching the target profile's own DevTools Network tab for the added
+  content). `src/services/detailsParser.js`'s `parseEducation`/`parseSkills`/
+  `parseCertifications`/`parseLanguages` are implemented and ready — they'll work
+  correctly as soon as they're pointed at a response that actually contains this data —
+  but no such direct-HTTP-accessible response was located. Honors, courses, and
+  volunteering experience (requested but not in the original schema) use the same
+  details-page template and were not pursued for the same reason. `experience` is the
+  one exception: parsing *is* verified against a real profile with 6 real entries (5
+  parsed correctly, see next point).
 - **Grouped experience entries (multiple roles at one company) mis-parse.** When
   LinkedIn nests several roles under one company header (shown as a company name + total
   duration, followed by a list of individual roles), the flat content-pattern parser
