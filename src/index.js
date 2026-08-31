@@ -12,6 +12,15 @@ app.use(express.json());
 
 app.get("/health", (req, res) => res.status(200).json({ status: "ok" }));
 
+app.get("/", (req, res) => {
+  res.status(200).json({
+    message: "LinkedIn Profile API — no UI, this is a JSON API",
+    usage: "GET /profile?url=<linkedin-profile-url>",
+    example: `${req.protocol}://${req.get("host")}/profile?url=https://www.linkedin.com/in/someone`,
+    health: "/health",
+  });
+});
+
 app.use("/", profileRateLimiter, profileRoutes);
 
 app.use((req, res) => {
